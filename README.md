@@ -1,4 +1,4 @@
-# Night Ops CVRP
+# CVRP Studio
 
 Interactive single-depot capacitated vehicle-routing decision support. The solver and validation logic are in `engine/cvrp_core.py`; the Streamlit UI is in `app.py`.
 

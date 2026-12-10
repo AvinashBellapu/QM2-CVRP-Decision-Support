@@ -3,19 +3,23 @@ import io
 import math
 import time
 from dataclasses import replace
+from pathlib import Path
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from engine.cvrp_core import CVRPInstance, iterated_local_search, validate_solution, route_distance
 
-st.set_page_config(page_title="Night Ops CVRP", layout="wide")
-st.markdown("""<style>
-.stApp{background:radial-gradient(ellipse at 10% 0%,#12303a,#080b12 45%);color:#e7f4ff}
-[data-testid="stMetric"]{background:rgba(22,31,46,.8);border:1px solid #294052;border-radius:16px;padding:16px}
-[data-testid="stMetricValue"]{color:#45e8ef}
-.hero{padding:20px;border:1px solid #294052;border-radius:18px;background:linear-gradient(110deg,#132630,#20152b)}
-</style>""",unsafe_allow_html=True)
-COLORS=["#45e8ef","#ef4bcb","#bdff54","#8c9fff","#ff9d57","#56e39f"]
+st.set_page_config(page_title="CVRP Studio", layout="wide")
+st.markdown(f"<style>{Path(__file__).with_name('studio.css').read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
+
+CORAL = "#f1a28e"
+SAGE = "#b4c9ae"
+YELLOW = "#ede1a3"
+BLUE = "#b2cbd9"
+COLORS = [BLUE, YELLOW, CORAL, SAGE, "#c7b5d7", "#d3b391"]
+CHART_BG = "#202024"
+CHART_TEXT = "#ded8cd"
+PLOT_CONFIG = {"displayModeBar": False}
 
 def csv_instance(raw,name):
     try:
@@ -69,15 +73,25 @@ def vrp_instance(raw,name):
 def map_fig(inst,routes):
     fig=go.Figure()
     for j,r in enumerate(routes):
-        fig.add_trace(go.Scatter(x=[inst.coordinates[n][0] for n in r],y=[inst.coordinates[n][1] for n in r],mode="lines",line={"color":COLORS[j%len(COLORS)],"width":1.6},hovertemplate="x=%{x}, y=%{y}<extra>Route</extra>",showlegend=False))
+        color = COLORS[j % len(COLORS)]
+        fig.add_trace(go.Scatter(
+            x=[inst.coordinates[n][0] for n in r], y=[inst.coordinates[n][1] for n in r],
+            mode="lines+markers", line={"color": color, "width": 1.6},
+            marker={"color": color, "size": 4}, hovertemplate="Customer stop<extra>Route</extra>",
+            showlegend=False,
+        ))
     x,y=inst.coordinates[inst.depot]
-    fig.add_trace(go.Scatter(x=[x],y=[y],mode="markers",marker={"size":13,"color":"white","line":{"color":COLORS[0],"width":3}},hovertemplate="Depot<extra></extra>",showlegend=False))
-    fig.update_layout(height=480,margin={"l":0,"r":0,"t":0,"b":0},paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(8,11,18,.5)",xaxis={"visible":False},yaxis={"visible":False,"scaleanchor":"x","scaleratio":1})
+    fig.add_trace(go.Scatter(x=[x], y=[y], mode="markers", marker={"size": 13, "symbol": "diamond", "color": YELLOW, "line": {"color": CHART_BG, "width": 2}}, hovertemplate="Depot<extra></extra>", showlegend=False))
+    fig.update_layout(height=380, margin={"l": 8, "r": 8, "t": 8, "b": 8},
+                      paper_bgcolor=CHART_BG, plot_bgcolor=CHART_BG,
+                      xaxis={"visible": False}, yaxis={"visible": False, "scaleanchor": "x", "scaleratio": 1})
     return fig
 
 def conv_fig(trace):
-    f=go.Figure(go.Scatter(x=[p[0] for p in trace],y=[p[1] for p in trace],mode="lines+markers",line={"color":COLORS[0]},marker={"color":COLORS[2]}))
-    f.update_layout(height=250,margin={"l":5,"r":5,"t":5,"b":5},paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(8,11,18,.5)",font_color="#b4c4d4",xaxis_title="Time (s)",yaxis_title="Best distance")
+    f=go.Figure(go.Scatter(x=[p[0] for p in trace],y=[p[1] for p in trace],mode="lines+markers",line={"color":BLUE,"shape":"hv"},marker={"color":CORAL}))
+    f.update_layout(height=250,margin={"l":5,"r":5,"t":5,"b":5},paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor=CHART_BG,font_color=CHART_TEXT,xaxis_title="Time (s)",yaxis_title="Best distance")
+    f.update_xaxes(gridcolor="#39383e")
+    f.update_yaxes(gridcolor="#39383e")
     return f
 
 def derive_scenario(inst, capacity, demand_scale, removed, additions):
@@ -130,25 +144,73 @@ def savings_replay(inst, lam=1.0):
     top=[{"Savings":round(s,2),"Customer i":i,"Customer j":j,"Merged":(s,i,j) in accepted} for s,i,j in ranked[:20]]
     return top,snapshots,accepted
 
-for key,val in {"upload_bytes":None,"filename":None,"instance":None,"solution":None,"scenario":None,"sensitivity":None}.items():
+for key,val in {"upload_bytes":None,"filename":None,"instance":None,"solution":None,"scenario":None,"sensitivity":None,"upload_error":None}.items():
     if key not in st.session_state: st.session_state[key]=val
-st.markdown('<div style="color:#45e8ef;letter-spacing:.2em">OPERATIONS RESEARCH · ROUTE CONTROL</div><div class="hero"><h1>Night Ops / CVRP</h1><span style="color:#98a8b8">Single-depot routing · session-only uploads</span></div>',unsafe_allow_html=True)
-up=st.file_uploader("Load CVRP input",type=None,help="Any filename is accepted. CSV uses id, x, y, demand, capacity; depot is marked by is_depot or a zero demand row.")
-if up:
-    raw=up.getvalue()
-    if raw!=st.session_state.upload_bytes or up.name!=st.session_state.filename:
-        st.session_state.upload_bytes=raw; st.session_state.filename=up.name
-        st.session_state.solution=None; st.session_state.scenario=None; st.session_state.sensitivity=None
-        try: st.session_state.instance=vrp_instance(raw,up.name) if up.name.lower().endswith(".vrp") else csv_instance(raw,up.name)
-        except Exception as e: st.session_state.instance=None; st.error("Couldn't load this file: "+str(e))
+st.markdown("""
+<div class="studio-masthead">
+  <span class="studio-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+  <span class="studio-wordmark">CVRP Studio</span>
+  <span class="studio-discipline">Operations research</span>
+</div>
+<section class="studio-hero">
+  <div>
+    <div class="studio-kicker">Route planning lab</div>
+    <h1>Capacitated vehicle routing</h1>
+    <p>Plan deliveries from one depot, then see how changes in demand or vehicle capacity affect your routes.</p>
+  </div>
+  <div class="studio-illustration" aria-hidden="true">
+    <i class="studio-orbit sage"></i><i class="studio-orbit blue"></i><i class="studio-orbit coral"></i>
+    <i class="studio-depot"></i>
+  </div>
+</section>
+""", unsafe_allow_html=True)
 tabs=st.tabs(["Plan","Scenario Lab","Sensitivity","How it works","Data"])
-inst=st.session_state.instance; sol=st.session_state.solution
 with tabs[0]:
-    st.subheader("Plan")
-    if inst is None: st.info("Upload a compatible CVRP file to begin.")
-    else:
-        st.caption("{} · {} customers · capacity {}".format(inst.name,len(inst.customers),inst.capacity))
-        if st.button("Solve · 30 second budget",type="primary"):
+    setup, summary = st.columns([1.5, 1])
+    with setup, st.container(border=True):
+        st.subheader("Problem setup")
+        up = st.file_uploader("Load CVRP input", help="Upload a standard EUC_2D VRP file or a CSV with id, x, y, demand and capacity.")
+        if up is not None:
+            raw = up.getvalue()
+            if raw != st.session_state.upload_bytes or up.name != st.session_state.filename:
+                st.session_state.upload_bytes = raw
+                st.session_state.filename = up.name
+                for key in ("instance", "solution", "scenario", "sensitivity", "upload_error", "merge_replay"):
+                    st.session_state.pop(key, None)
+                try:
+                    if b"NODE_COORD_SECTION" in raw and b"DEPOT_SECTION" in raw:
+                        instance = vrp_instance(raw, up.name)
+                    else:
+                        instance = csv_instance(raw, up.name)
+                    if not instance.customers:
+                        raise ValueError("Include at least one customer.")
+                    if any(not math.isfinite(value) for xy in instance.coordinates.values() for value in xy):
+                        raise ValueError("Each coordinate must be a finite number.")
+                    st.session_state.instance = instance
+                except (ValueError, OverflowError) as exc:
+                    message = str(exc) if exc.args and not isinstance(exc, (UnicodeError, OverflowError)) else ""
+                    if not message or message.startswith(("invalid literal", "could not convert")):
+                        message = "Check that IDs, coordinates, demand and capacity are numbers in a supported VRP or CSV file."
+                    st.session_state.upload_error = f"Couldn’t load this file. {message}"
+        elif st.session_state.upload_bytes is not None:
+            for key in ("upload_bytes", "filename", "instance", "solution", "scenario", "sensitivity", "upload_error", "merge_replay"):
+                st.session_state.pop(key, None)
+        if st.session_state.get("upload_error"):
+            st.error(st.session_state.upload_error)
+    inst = st.session_state.get("instance")
+    sol = st.session_state.get("solution")
+    with summary, st.container(border=True):
+        if inst is None:
+            st.markdown("#### Input format")
+            st.write("Use one depot and one vehicle capacity. In a CSV, mark the depot with `is_depot` or give it the only zero demand.")
+        else:
+            st.markdown("#### Instance summary")
+            st.caption(inst.name)
+            customers, capacity = st.columns(2)
+            customers.metric("Customers", len(inst.customers))
+            capacity.metric("Capacity", inst.capacity)
+    if inst is not None:
+        if st.button("Run optimization", type="primary", key="solve-plan", help="Uses a 30 second search budget."):
             progress=st.progress(0,text="Starting route search…")
             with st.spinner("Searching for a feasible plan (up to 30 seconds)…"):
                 result=iterated_local_search(inst,30,42)
@@ -166,23 +228,29 @@ with tabs[0]:
                 df=pd.DataFrame(rows); cols=st.columns(4)
                 cols[0].metric("Total distance","{:,}".format(v["cost"])); cols[1].metric("Vehicles",v["vehicles"])
                 cols[2].metric("Average load","{:.1f}%".format(df["Load %"].mean())); cols[3].metric("Gap to best-known","N/A",help="Requirements file has no numeric reference cost.")
-                a,b=st.columns([1.4,1])
-                with a: st.markdown("#### Route schematic"); st.plotly_chart(map_fig(inst,sol["routes"]),use_container_width=True,config={"displayModeBar":False})
-                with b:
-                    st.markdown("#### Search convergence"); st.plotly_chart(conv_fig(sol.get("best_trace",[])),use_container_width=True,config={"displayModeBar":False})
+                a,b=st.columns([1.6,1])
+                with a, st.container(border=True):
+                    st.markdown("#### Route schematic")
+                    st.plotly_chart(map_fig(inst, sol["routes"]), theme=None, config=PLOT_CONFIG)
+                    st.caption("Diamond marks the depot. Each line represents a vehicle’s route.")
+                with b, st.container(border=True):
+                    st.markdown("#### Search convergence")
+                    st.plotly_chart(conv_fig(sol.get("best_trace", [])), theme=None, config=PLOT_CONFIG)
                     st.caption("{:.2f}s · {} recorded best points".format(sol["elapsed_seconds"],len(sol.get("best_trace",[]))))
+                    under = df[df["Load %"] < 60]
+                    if len(under):
+                        vehicles = ", ".join(str(int(n)) for n in under["Vehicle"])
+                        insight = f"{len(under)} of {len(df)} routes run under 60% capacity. Review vehicles {vehicles}."
+                    else:
+                        insight = "Every route is at least 60% full."
+                    st.markdown(f'<div class="studio-callout"><strong>Fleet utilization</strong><p>{insight}</p></div>', unsafe_allow_html=True)
                 st.markdown("#### Route roster")
+                st.download_button("Download route roster CSV",df.to_csv(index=False).encode(),"route_roster.csv","text/csv")
                 for _,r in df.iterrows():
                     with st.container(border=True):
                         st.markdown("**Vehicle {}** · {} distance · {} / {} load · {} customers".format(int(r.Vehicle),int(r.Distance),int(r.Load),inst.capacity,int(r.Customers)))
                         st.progress(min(1,float(r["Load %"])/100),text="{:.1f}% capacity".format(r["Load %"]))
                         st.caption(r["Visit sequence"])
-                st.download_button("Download route roster CSV",df.to_csv(index=False).encode(),"route_roster.csv","text/csv")
-                under=df[df["Load %"]<60]
-                if len(under):
-                    st.info("{} of {} routes run under 60% capacity: {}.".format(len(under),len(df),", ".join(str(int(n)) for n in under["Vehicle"])))
-                else:
-                    st.success("Every route is at least 60% full.")
                 st.markdown("#### Goal seek")
                 g1,g2,g3=st.columns(3)
                 goal=g1.selectbox("Target",["Save vehicles","Save distance"])
@@ -227,7 +295,7 @@ with tabs[1]:
         meand=max(1,round(sum(inst.demands[n] for n in inst.customers)/len(inst.customers)))
         add_df=st.data_editor(pd.DataFrame(columns=["X","Y","Demand"]),num_rows="dynamic",use_container_width=True,
             column_config={"X":st.column_config.NumberColumn(default=meanx),"Y":st.column_config.NumberColumn(default=meany),"Demand":st.column_config.NumberColumn(default=meand,min_value=1,max_value=int(cap))},key="scenario_add")
-        if st.button("Re-solve scenario",key="scenario_solve"):
+        if st.button("Re-solve scenario", type="primary", key="scenario_solve"):
             try:
                 scenario=derive_scenario(inst,cap,scale,removable,add_df.to_dict("records"))
                 if any(scenario.demands[n]>scenario.capacity for n in scenario.customers): raise ValueError("Scaled or added demand exceeds scenario capacity.")
@@ -235,16 +303,16 @@ with tabs[1]:
                 if not validate_solution(result["routes"],scenario)["feasible"]: raise ValueError("Scenario solution failed validation.")
                 st.session_state.scenario=(scenario,result)
             except ValueError as exc: st.error(str(exc))
-        scenario_state=st.session_state.scenario
+        scenario_state=st.session_state.get("scenario")
         if scenario_state and sol:
             sc,sr=scenario_state
             base=validate_solution(sol["routes"],inst)
             left,right=st.columns(2)
-            with left:
+            with left, st.container(border=True):
                 st.markdown("#### Baseline")
                 st.metric("Distance", "{:,}".format(base["cost"])); st.metric("Vehicles",base["vehicles"])
                 st.caption("Capacity {} · {} customers".format(inst.capacity,len(inst.customers)))
-            with right:
+            with right, st.container(border=True):
                 st.markdown("#### Scenario")
                 st.metric("Distance", "{:,}".format(sr["cost"]),"{:+,}".format(sr["cost"]-base["cost"]))
                 st.metric("Vehicles",sr["vehicles"],"{:+}".format(sr["vehicles"]-base["vehicles"]))
@@ -257,7 +325,7 @@ with tabs[2]:
     if inst is None: st.info("Upload a CVRP file to compare settings.")
     else:
         st.caption("One factor changes at a time. Each sensitivity solve uses a 0.2-second search budget; runs start only when requested.")
-        if st.button("Run ±10% / ±20% sensitivity"):
+        if st.button("Run ±10% / ±20% sensitivity", type="primary"):
             base=sol or iterated_local_search(inst,0.2,42)
             records=[]; cases=[("Capacity",p,1.0) for p in (-.2,-.1,.1,.2)]+[("Demand",0,1+p) for p in (-.2,-.1,.1,.2)]
             bar=st.progress(0); status=st.empty()
@@ -272,19 +340,30 @@ with tabs[2]:
                     records.append({"Factor":factor,"Change":label,"Cost":result["cost"],"Vehicles":result["vehicles"],"Cost change":result["cost"]-base["cost"],"Time (s)":result["elapsed_seconds"]})
                 status.write("Completed {} of {} sensitivity runs".format(i+1,len(cases))); bar.progress((i+1)/len(cases))
             st.session_state.sensitivity={"rows":pd.DataFrame(records),"base_cost":base["cost"],"base_vehicles":base["vehicles"]}
-        sensitivity=st.session_state.sensitivity
+        sensitivity=st.session_state.get("sensitivity")
         if sensitivity:
             frame=sensitivity["rows"]
-            tornado=go.Figure(go.Bar(x=frame["Cost change"],y=frame["Change"],orientation="h",marker_color=[COLORS[0] if v<=0 else COLORS[1] for v in frame["Cost change"]]))
-            tornado.update_layout(title="Cost swing from baseline",height=360,paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(8,11,18,.5)",font_color="#b4c4d4",xaxis_title="Distance change",yaxis_title="")
-            st.plotly_chart(tornado,use_container_width=True)
-            curve=go.Figure(); curve.add_trace(go.Scatter(x=frame["Change"],y=frame["Cost"],name="Cost",mode="lines+markers",line={"color":COLORS[0]})); curve.add_trace(go.Scatter(x=frame["Change"],y=frame["Vehicles"],name="Vehicles",mode="lines+markers",yaxis="y2",line={"color":COLORS[2]}))
-            curve.update_layout(title="Sensitivity curves",height=350,paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(8,11,18,.5)",font_color="#b4c4d4",yaxis={"title":"Distance"},yaxis2={"title":"Vehicles","overlaying":"y","side":"right"})
-            st.plotly_chart(curve,use_container_width=True)
+            chart_cases = frame.dropna(subset=["Cost change"])
+            tornado=go.Figure(go.Bar(x=chart_cases["Cost change"],y=chart_cases["Change"],orientation="h",marker_color=[SAGE if v<=0 else CORAL for v in chart_cases["Cost change"]]))
+            tornado.update_layout(title="Cost swing from baseline",height=360,paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor=CHART_BG,font_color=CHART_TEXT,xaxis_title="Distance change",yaxis_title="")
+            tornado.update_xaxes(gridcolor="#39383e", zerolinecolor=CHART_TEXT)
+            st.plotly_chart(tornado, theme=None, config=PLOT_CONFIG)
+            curve=go.Figure(); curve.add_trace(go.Scatter(x=frame["Change"],y=frame["Cost"],name="Distance",mode="lines+markers",line={"color":BLUE})); curve.add_trace(go.Scatter(x=frame["Change"],y=frame["Vehicles"],name="Vehicles",mode="lines+markers",yaxis="y2",line={"color":YELLOW}))
+            curve.update_layout(title="Sensitivity curves",height=350,paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor=CHART_BG,font_color=CHART_TEXT,yaxis={"title":"Distance","gridcolor":"#39383e"},yaxis2={"title":"Vehicles","overlaying":"y","side":"right","showgrid":False})
+            st.plotly_chart(curve, theme=None, config=PLOT_CONFIG)
             st.markdown("#### Swing table")
             st.dataframe(frame.sort_values("Cost change",key=lambda s:s.abs(),ascending=False),use_container_width=True,hide_index=True)
 with tabs[3]:
     st.subheader("How it works")
+    st.markdown("""
+<ol class="studio-method">
+  <li><strong>Initialize</strong><span>Start with one route per customer.</span></li>
+  <li><strong>Calculate</strong><span>Find the savings for each pair.</span></li>
+  <li><strong>Rank</strong><span>Consider the largest savings first.</span></li>
+  <li><strong>Merge</strong><span>Join eligible endpoints within capacity.</span></li>
+  <li><strong>Improve</strong><span>Search for a shorter feasible plan.</span></li>
+</ol>
+""", unsafe_allow_html=True)
     st.markdown("**Savings formula**\n\nFor customer pair i,j, Clarke–Wright savings are **s(i,j) = d(0,i) + d(0,j) − λ·d(i,j)**. Here 0 denotes the depot, each d is the rounded EUC_2D edge distance, and λ defaults to 1. Candidate pairs are examined from largest savings down. A merge is accepted only when both customers are exposed route endpoints, they belong to different routes, and combined demand fits capacity.")
     if inst is None:
         st.info("Upload a CVRP file to see its savings and merge replay.")
@@ -293,13 +372,13 @@ with tabs[3]:
         st.markdown("#### Highest savings pairs")
         st.dataframe(pd.DataFrame(top),use_container_width=True,hide_index=True)
         st.markdown("#### Clarke–Wright merge replay")
-        step=st.slider("Accepted merge",0,len(accepted),len(accepted),key="merge_replay")
+        step=st.slider("Accepted merge",0,len(accepted),len(accepted),key="merge_replay") if accepted else 0
         st.caption("Step {} of {} accepted merges · {} routes remain".format(step,len(accepted),len(snapshots[step])))
         if step:
             saving,i,j=accepted[step-1]
             st.write("Merged customers {} and {} at savings {:.2f}.".format(i,j,saving))
         replay_routes=snapshots[step]
-        st.plotly_chart(map_fig(inst,replay_routes),use_container_width=True,config={"displayModeBar":False})
+        st.plotly_chart(map_fig(inst,replay_routes), theme=None, config=PLOT_CONFIG)
     st.markdown("#### Metric definitions")
     definitions=pd.DataFrame([
         ("Total distance / Cost","Sum of rounded EUC_2D edge distances across all route legs, including depot returns."),
