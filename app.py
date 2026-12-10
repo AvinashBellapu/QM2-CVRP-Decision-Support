@@ -231,7 +231,7 @@ with tabs[0]:
                 a,b=st.columns([1.6,1])
                 with a, st.container(border=True):
                     st.markdown("#### Route schematic")
-                    st.plotly_chart(map_fig(inst, sol["routes"]), theme=None, config=PLOT_CONFIG)
+                    st.plotly_chart(map_fig(inst, sol["routes"]), theme=None, config=PLOT_CONFIG, key="plan-map")
                     st.caption("Diamond marks the depot. Each line represents a vehicle’s route.")
                 with b, st.container(border=True):
                     st.markdown("#### Search convergence")
@@ -378,7 +378,7 @@ with tabs[3]:
             saving,i,j=accepted[step-1]
             st.write("Merged customers {} and {} at savings {:.2f}.".format(i,j,saving))
         replay_routes=snapshots[step]
-        st.plotly_chart(map_fig(inst,replay_routes), theme=None, config=PLOT_CONFIG)
+        st.plotly_chart(map_fig(inst,replay_routes), theme=None, config=PLOT_CONFIG, key="savings-replay-map")
     st.markdown("#### Metric definitions")
     definitions=pd.DataFrame([
         ("Total distance / Cost","Sum of rounded EUC_2D edge distances across all route legs, including depot returns."),
